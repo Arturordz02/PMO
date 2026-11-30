@@ -50,7 +50,56 @@ use App\Core\Csrf;
   </div>
 </header>
 
-<!-- 2. Cuatro Ventajas Clave del Enfoque In-House -->
+<!-- 2. Sección de Video: Capacitaciones a la Medida -->
+<section class="inhouse-video-section" id="video-propuesta-inhouse" aria-label="Video de propuesta de capacitaciones in-house">
+  <div class="container">
+    <div class="row g-4 g-lg-5 align-items-center">
+
+      <!-- Columna izquierda: Texto, descripción y beneficios -->
+      <div class="col-12 col-lg-6" data-aos="fade-right">
+        <span class="inhouse-video-label">
+          <i class="fas fa-play-circle me-1"></i> Capacitaciones a la Medida
+        </span>
+        <h2 class="inhouse-video-title">
+          Capacitación corporativa diseñada para tu organización
+        </h2>
+        <p class="inhouse-video-desc">
+          Conoce nuestra propuesta de capacitación técnica In&#8209;House, desarrollada para fortalecer las competencias de los equipos y responder a las necesidades reales de cada organización.
+        </p>
+        <ul class="inhouse-video-benefits" aria-label="Beneficios de la capacitación in-house">
+          <li>Contenidos adaptados a cada organización.</li>
+          <li>Formación técnica con aplicación práctica.</li>
+          <li>Modalidad presencial o virtual.</li>
+        </ul>
+      </div>
+
+      <!-- Columna derecha: Reproductor de video -->
+      <div class="col-12 col-lg-6" data-aos="fade-left">
+        <div class="inhouse-video-player-wrapper">
+          <div class="inhouse-video-player-label" aria-hidden="true">
+            <span></span> Conoce Nuestra Propuesta In&#8209;House
+          </div>
+          <video
+            controls
+            playsinline
+            preload="metadata"
+            src="/videos/capacitaciones-in-house-pmo.mp4"
+            poster="/images/in-house/video-in-house-poster.webp"
+            aria-label="Video de presentación de la propuesta de Capacitación In-House de PMO Solutions: formación técnica corporativa adaptada a tu organización"
+          >
+            <p class="text-center text-muted small p-3 mb-0">
+              Tu navegador no soporta la reproducción de video HTML5.
+              Puedes <a href="/videos/capacitaciones-in-house-pmo.mp4" download class="text-primary fw-bold">descargar el video</a> para verlo localmente.
+            </p>
+          </video>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</section>
+
+<!-- 3. Cuatro Ventajas Clave del Enfoque In-House -->
 <section class="py-5 bg-light" id="ventajas-inhouse">
   <div class="container py-lg-4">
     <div class="text-center mx-auto mb-5" style="max-width: 740px;">
@@ -120,7 +169,7 @@ use App\Core\Csrf;
   </div>
 </section>
 
-<!-- 3. Áreas de Formación In-House Especializadas -->
+<!-- 4. Áreas de Formación In-House Especializadas -->
 <section class="py-5 bg-white" id="areas-formacion">
   <div class="container py-lg-4">
     <div class="text-center mx-auto mb-5" style="max-width: 760px;">
@@ -264,7 +313,7 @@ use App\Core\Csrf;
   </div>
 </section>
 
-<!-- 4. Metodología de Trabajo en Tres Pasos -->
+<!-- 5. Metodología de Trabajo en Tres Pasos -->
 <section class="py-5 bg-light" id="metodologia-atencion">
   <div class="container py-lg-4">
     <div class="text-center mx-auto mb-5" style="max-width: 720px;">
@@ -315,7 +364,7 @@ use App\Core\Csrf;
   </div>
 </section>
 
-<!-- 5. Formulario de Solicitud de Propuesta In-House -->
+<!-- 6. Formulario de Solicitud de Propuesta In-House -->
 <section class="py-5 bg-white position-relative" id="solicitar-propuesta">
   <div class="container py-lg-4">
     <div class="row g-4 g-lg-5 align-items-stretch">

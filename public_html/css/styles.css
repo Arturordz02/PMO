@@ -3320,3 +3320,124 @@ h1, h2, h3, h4, h5, h6 {
     padding: 1.25rem;
   }
 }
+
+/* ==============================================================================
+ * CAPACITACIONES IN-HOUSE - SECCIÓN DE VIDEO PROPUESTA
+ * ============================================================================== */
+.inhouse-video-section {
+  background: linear-gradient(160deg, #f8f9fc 0%, #eef2f9 100%);
+  padding: 4rem 0;
+}
+
+.inhouse-video-label {
+  display: inline-block;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  color: var(--pmo-accent);
+  background: var(--pmo-accent-subtle);
+  border: 1px solid rgba(255, 87, 34, 0.2);
+  border-radius: 50rem;
+  padding: 0.3rem 0.9rem;
+  margin-bottom: 1rem;
+}
+
+.inhouse-video-title {
+  font-size: clamp(1.5rem, 3vw, 2.1rem);
+  font-weight: 800;
+  color: var(--pmo-dark);
+  line-height: 1.25;
+  margin-bottom: 1rem;
+}
+
+.inhouse-video-desc {
+  font-size: 1rem;
+  line-height: 1.75;
+  color: var(--pmo-gray);
+  margin-bottom: 1.5rem;
+}
+
+.inhouse-video-benefits {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 1.5rem 0;
+}
+
+.inhouse-video-benefits li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  font-size: 0.95rem;
+  color: var(--pmo-dark);
+  margin-bottom: 0.65rem;
+  font-weight: 500;
+}
+
+.inhouse-video-benefits li::before {
+  content: '';
+  display: inline-block;
+  width: 20px;
+  height: 20px;
+  min-width: 20px;
+  background: var(--pmo-accent);
+  border-radius: 50%;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='white'%3E%3Cpath fill-rule='evenodd' d='M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z' clip-rule='evenodd'/%3E%3C/svg%3E");
+  background-size: contain;
+  margin-top: 2px;
+}
+
+.inhouse-video-player-wrapper {
+  position: relative;
+  border-radius: 1.25rem;
+  overflow: hidden;
+  box-shadow: var(--pmo-shadow-lg);
+  background: var(--pmo-dark);
+}
+
+.inhouse-video-player-label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: rgba(255,255,255,0.75);
+  background: linear-gradient(135deg, var(--pmo-primary-dark) 0%, var(--pmo-primary) 100%);
+  padding: 0.65rem 1rem;
+}
+
+.inhouse-video-player-label span {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--pmo-accent);
+  display: inline-block;
+  box-shadow: 0 0 6px var(--pmo-accent);
+}
+
+.inhouse-video-player-wrapper video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: var(--pmo-dark);
+}
+
+@media (max-width: 991.98px) {
+  .inhouse-video-section {
+    padding: 3rem 0;
+  }
+  .inhouse-video-title {
+    font-size: 1.5rem;
+  }
+}
+
+@media (max-width: 575.98px) {
+  .inhouse-video-section {
+    padding: 2.5rem 0;
+  }
+  .inhouse-video-benefits li {
+    font-size: 0.9rem;
+  }
+}
