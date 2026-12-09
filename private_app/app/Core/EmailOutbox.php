@@ -13,6 +13,20 @@ use PDOException;
 class EmailOutbox {
 
     /**
+     * Directorio override opcional para pruebas automatizadas
+     */
+    public static ?string $outboxDirOverride = null;
+
+    /**
+     * Mock handler opcional para pruebas automatizadas de fallo en outbox
+     */
+    public static ?\Closure $enqueueMock = null;
+
+    private static function getOutboxDir(): string {
+        return self::$outboxDirOverride ?? (dirname(__DIR__, 2) . '/storage/outbox');
+    }
+
+    /**
      * Encola los correos de administración y constancia para un reclamo dentro de una transacción activa
      */
     public static function enqueueClaimEmails(PDO $pdo, string $idempKey, int $claimId, array $data): bool {
@@ -113,10 +127,62 @@ class EmailOutbox {
     }
 
     /**
+     * Encola la notificación de pago Niubiz en MySQL o en archivo atómico (0600) en storage/outbox/
+     */
+    public static function enqueuePaymentEmail(?PDO $pdo, string $idempKey, array $paymentData, array $mailData, ?string $fingerprint = null): bool {
+        if (self::$enqueueMock !== null) {
+            return (bool)(self::$enqueueMock)($idempKey, $paymentData, $mailData);
+        }
+
+        $fp = $fingerprint ?? Idempotency::computeFingerprint($paymentData);
+
+        if ($pdo instanceof PDO) {
+            try {
+                $sql = "INSERT INTO email_outbox (
+                            idempotency_key, type, reference_id, recipient_email, recipient_name,
+                            subject, html_body, text_body, status, next_retry_at, created_at, updated_at
+                        ) VALUES (
+                            :idempotency_key, 'payment_niubiz', NULL, :recipient_email, :recipient_name,
+                            :subject, :html_body, :text_body, 'pending', NOW(), NOW(), NOW()
+                        )";
+
+                $stmt = $pdo->prepare($sql);
+                return $stmt->execute([
+                    ':idempotency_key' => $idempKey,
+                    ':recipient_email' => $mailData['to_email'],
+                    ':recipient_name'  => $mailData['to_name'] ?? '',
+                    ':subject'         => $mailData['subject'],
+                    ':html_body'       => $mailData['html_body'],
+                    ':text_body'       => $mailData['text_body'] ?? ''
+                ]);
+            } catch (PDOException $e) {
+                if ((int)($e->errorInfo[1] ?? 0) === 1062 || $e->getCode() === '23000') {
+                    return true;
+                }
+                error_log("[EmailOutbox enqueuePayment DB Error] " . self::sanitizeError($e->getMessage()));
+            }
+        }
+
+        return self::enqueueToFile('payment', $idempKey, [
+            'type'                => 'payment_niubiz',
+            'idempotency_key'     => $idempKey,
+            'payload_fingerprint' => $fp,
+            'mail_data'           => $mailData,
+            'payment_data'        => $paymentData,
+            'created_at'          => date('Y-m-d H:i:s'),
+            'updated_at'          => date('Y-m-d H:i:s'),
+            'next_retry_at'       => date('Y-m-d H:i:s'),
+            'attempts'            => 0,
+            'max_attempts'        => 5,
+            'status'              => 'pending'
+        ]);
+    }
+
+    /**
      * Guarda un elemento en el directorio de outbox de archivos con creación exclusiva y permisos 0600
      */
     public static function enqueueToFile(string $prefix, string $idempKey, array $payload): bool {
-        $outboxDir = dirname(__DIR__, 2) . '/storage/outbox';
+        $outboxDir = self::getOutboxDir();
         if (!is_dir($outboxDir)) {
             if (!@mkdir($outboxDir, 0750, true)) {
                 return false;
@@ -280,7 +346,7 @@ class EmailOutbox {
         }
 
         // 2. Procesar outbox en archivos
-        $outboxDir = dirname(__DIR__, 2) . '/storage/outbox';
+        $outboxDir = self::getOutboxDir();
         if (is_dir($outboxDir)) {
             // Recuperar archivos bloqueados en .processing por más de 5 minutos
             $stuckProcessing = glob($outboxDir . '/*.json.processing');
@@ -419,7 +485,7 @@ class EmailOutbox {
         }
 
         // 2. Purga en almacenamiento por archivos
-        $outboxDir = dirname(__DIR__, 2) . '/storage/outbox';
+        $outboxDir = self::getOutboxDir();
         if (is_dir($outboxDir)) {
             $files = glob($outboxDir . '/*.json');
             $now = time();

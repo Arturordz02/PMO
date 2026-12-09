@@ -5,6 +5,9 @@ namespace App\Controllers;
 
 use App\Core\Controller;
 use App\Core\Csrf;
+use App\Core\Database;
+use App\Core\EmailOutbox;
+use App\Core\Idempotency;
 use App\Core\Security;
 use App\Core\SmtpMailer;
 use App\Models\CourseModel;
@@ -437,29 +440,104 @@ class PaymentController extends Controller {
         $htmlBody = self::buildNotificationHtml($notificationData);
         $textBody = self::buildNotificationText($notificationData);
 
+        $mailData = [
+            'to_email'       => self::NOTIFICATION_EMAIL,
+            'to_name'        => 'PMO Solutions - Coordinación Académica',
+            'subject'        => $subject,
+            'html_body'      => $htmlBody,
+            'text_body'      => $textBody,
+            'reply_to_email' => $email,
+            'reply_to_name'  => $nombres,
+        ];
+
+        $emailSent = false;
+        $outboxQueued = false;
+        $sendError = null;
+
         if (self::$submitMock !== null) {
-            (self::$submitMock)($notificationData);
+            $mockRes = (self::$submitMock)($notificationData);
+            $emailSent = ($mockRes !== false);
         } else {
             try {
                 $mailer = new SmtpMailer();
-                $mailer->send(
-                    self::NOTIFICATION_EMAIL,
-                    'PMO Solutions - Coordinación Académica',
-                    $subject,
-                    $htmlBody,
-                    $textBody,
-                    $email,
-                    $nombres
+                $emailSent = $mailer->send(
+                    $mailData['to_email'],
+                    $mailData['to_name'],
+                    $mailData['subject'],
+                    $mailData['html_body'],
+                    $mailData['text_body'],
+                    $mailData['reply_to_email'],
+                    $mailData['reply_to_name']
                 );
+                if (!$emailSent) {
+                    $sendError = $mailer->getLastError() ?: 'SmtpMailer::send() devolvió false.';
+                }
             } catch (\Throwable $e) {
-                error_log("[PaymentController Notification Error] " . $e->getMessage());
+                $emailSent = false;
+                $sendError = $e->getMessage();
+            }
+
+            if (!$emailSent) {
+                $safeError = EmailOutbox::sanitizeError((string)$sendError);
+                self::logPaymentNotificationError($canonicalSlug, $clase, $safeError);
+
+                $idempKey = Idempotency::extractKey() ?? ('pay_' . bin2hex(random_bytes(12)));
+                $pdo = Database::getConnection();
+                $outboxQueued = EmailOutbox::enqueuePaymentEmail($pdo, $idempKey, $notificationData, $mailData);
+
+                if (!$outboxQueued) {
+                    self::logPaymentNotificationError($canonicalSlug, $clase, 'Fallo crítico: no se pudo guardar respaldo en EmailOutbox.');
+                }
             }
         }
 
-        // 11. Responder éxito
-        $successMessage = "¡Registro recibido con éxito! Hemos recibido tus datos para la Clase {$clase} de {$courseTitle}. El equipo de PMO Solutions verificará manualmente el pago en Niubiz y se comunicará contigo vía WhatsApp y correo electrónico para entregarte tus accesos.";
+        if (!$emailSent && !$outboxQueued) {
+            $this->respondWithError(
+                'No fue posible registrar tu solicitud en este momento debido a un problema técnico temporal. Por favor, intenta nuevamente o comunícate por WhatsApp.',
+                503
+            );
+            return;
+        }
 
-        $this->respondWithSuccess($successMessage, $canonicalSlug, $clase);
+        // 11. Responder éxito (inmediato o pendiente de procesamiento si quedó en outbox)
+        if ($emailSent) {
+            $successMessage = "¡Registro recibido con éxito! Hemos recibido tus datos para la Clase {$clase} de {$courseTitle}. El equipo de PMO Solutions verificará manualmente el pago en Niubiz y se comunicará contigo vía WhatsApp y correo electrónico para entregarte tus accesos.";
+        } else {
+            $successMessage = "Tu registro fue recibido y quedó pendiente de procesamiento. Hemos resguardado tus datos para la Clase {$clase} de {$courseTitle}; nuestro equipo verificará manualmente el pago en Niubiz y se comunicará contigo vía WhatsApp y correo electrónico.";
+        }
+
+        $this->respondWithSuccess($successMessage, $canonicalSlug, $clase, !$emailSent && $outboxQueued);
+    }
+
+    /**
+     * Registra de forma segura errores de envío sin exponer credenciales ni PII
+     */
+    private static function logPaymentNotificationError(string $courseSlug, int $clase, string $sanitizedError): void {
+        $entry = json_encode([
+            'timestamp' => date('Y-m-d H:i:s'),
+            'level'     => 'ERROR',
+            'context'   => 'payment_notification',
+            'curso'     => $courseSlug,
+            'clase'     => $clase,
+            'error'     => $sanitizedError,
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+        if ($entry === false) {
+            return;
+        }
+
+        error_log('[PaymentController Notification Error] ' . $entry);
+
+        $logDir = dirname(__DIR__, 2) . '/storage/logs';
+        if (!is_dir($logDir)) {
+            @mkdir($logDir, 0750, true);
+        }
+        $logFile = $logDir . '/app-' . date('Y-m-d') . '.log';
+        $isNew = !file_exists($logFile);
+        @error_log($entry . PHP_EOL, 3, $logFile);
+        if ($isNew && file_exists($logFile)) {
+            @chmod($logFile, 0600);
+        }
     }
 
     /**
@@ -480,13 +558,14 @@ class PaymentController extends Controller {
         $prices = self::CLASS_PRICES[$clase] ?? self::CLASS_PRICES[1];
 
         $this->render('pago-exitoso', [
-            'pageTitle'       => 'Registro Exitoso | PMO Solutions',
-            'metaDescription' => 'Confirmación de recepción de registro de pago por clase. PMO Solutions.',
-            'activeNav'       => 'capacitaciones',
-            'courseTitle'     => $courseTitle,
-            'courseSlug'      => $canonicalSlug ?? 'capacitaciones',
-            'clase'           => $clase,
-            'prices'          => $prices,
+            'pageTitle'           => 'Registro Exitoso | PMO Solutions',
+            'metaDescription'     => 'Confirmación de recepción de registro de pago por clase. PMO Solutions.',
+            'activeNav'           => 'capacitaciones',
+            'courseTitle'         => $courseTitle,
+            'courseSlug'          => $canonicalSlug ?? 'capacitaciones',
+            'clase'               => $clase,
+            'prices'              => $prices,
+            'isPendingProcessing' => (($_GET['estado'] ?? '') === 'pendiente'),
         ]);
     }
 
@@ -641,16 +720,20 @@ class PaymentController extends Controller {
     /**
      * Emite respuesta de éxito HTTP adaptativa (JSON o Redirección)
      */
-    private function respondWithSuccess(string $message, string $slug, int $clase): void {
+    private function respondWithSuccess(string $message, string $slug, int $clase, bool $pendingProcessing = false): void {
         $isAjax = (!empty($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest')
                || (str_contains($_SERVER['HTTP_ACCEPT'] ?? '', 'application/json'));
 
         $targetUrl = '/pago-exitoso?curso=' . urlencode($slug) . '&clase=' . $clase;
+        if ($pendingProcessing) {
+            $targetUrl .= '&estado=pendiente';
+        }
 
         if ($isAjax) {
             $this->json(true, $message, [
-                'curso'    => $slug,
-                'clase'    => $clase,
+                'curso'   => $slug,
+                'clase'   => $clase,
+                'pending' => $pendingProcessing,
                 'redirect' => $targetUrl,
             ], 200);
             return;

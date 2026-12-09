@@ -61,7 +61,7 @@ return [
         'host'        => Env::string('PMO_SMTP_HOST', 'mail.pmo-solutions.com'),
         'port'        => Env::int('PMO_SMTP_PORT', 587),
         'encryption'  => Env::string('PMO_SMTP_ENCRYPTION', 'tls'), // 'tls', 'ssl' o null
-        'auth'        => true,
+        'auth'        => Env::bool('PMO_SMTP_AUTH', true),
         'username'    => Env::string('PMO_SMTP_USER', 'comercial@pmo-solutions.com'),
         'password'    => Env::string('PMO_SMTP_PASSWORD', ''),
         'from_email'  => Env::string('PMO_SMTP_FROM', 'comercial@pmo-solutions.com'),

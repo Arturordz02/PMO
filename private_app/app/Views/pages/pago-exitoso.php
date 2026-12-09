@@ -35,7 +35,11 @@ $usd = (int)($priceInfo['usd'] ?? 3);
             <div class="d-flex align-items-start gap-2">
               <i class="fas fa-info-circle text-warning fs-5 mt-1"></i>
               <div>
-                <strong>Verificación manual en curso:</strong> Nuestro equipo de administración y coordinación académica verificará la transacción en la pasarela Niubiz y se comunicará contigo vía WhatsApp y correo electrónico para entregarte el enlace de acceso, usuario de plataforma y material de estudio.
+                <?php if (!empty($isPendingProcessing)): ?>
+                  <strong>Registro recibido y pendiente de procesamiento:</strong> Tus datos quedaron resguardados de forma segura para su envío interno. Nuestro equipo de administración y coordinación académica verificará manualmente la transacción en la pasarela Niubiz y se comunicará contigo vía WhatsApp y correo electrónico para entregarte el enlace de acceso, usuario de plataforma y material de estudio.
+                <?php else: ?>
+                  <strong>Verificación manual en curso:</strong> Nuestro equipo de administración y coordinación académica verificará la transacción en la pasarela Niubiz y se comunicará contigo vía WhatsApp y correo electrónico para entregarte el enlace de acceso, usuario de plataforma y material de estudio.
+                <?php endif; ?>
               </div>
             </div>
           </div>

@@ -56,25 +56,28 @@ class SmtpMailer {
         $host       = $this->config['host'] ?? '';
         $port       = (int)($this->config['port'] ?? 587);
         $encryption = strtolower($this->config['encryption'] ?? 'tls');
-        $auth       = !empty($this->config['auth']);
+        $auth       = array_key_exists('auth', $this->config) ? (bool)$this->config['auth'] : true;
         $username   = $this->config['username'] ?? '';
         $password   = $this->config['password'] ?? '';
         $fromEmail  = $this->config['from_email'] ?? $username;
         $fromName   = $this->config['from_name'] ?? 'PMO Solutions';
         $timeout    = (int)($this->config['timeout'] ?? 15);
 
-        $fromEmail    = trim(str_replace(["\r", "\n", "\0"], '', $fromEmail));
+        $fromEmail    = trim(str_replace(["\r", "\n", "\0"], '', (string)$fromEmail));
+        if ($fromEmail === '' || !filter_var($fromEmail, FILTER_VALIDATE_EMAIL)) {
+            $fromEmail = 'comercial@pmo-solutions.com';
+        }
         $toEmail      = trim(str_replace(["\r", "\n", "\0"], '', $toEmail));
         $replyToEmail = trim(str_replace(["\r", "\n", "\0"], '', $replyToEmail));
 
-        // Si faltan parámetros esenciales o contraseña cuando auth está habilitado
-        if (empty($host) || ($auth && (empty($username) || empty($password)))) {
-            $this->lastError = "Credenciales o configuración SMTP incompleta.";
-            return false;
-        }
-
         if (empty($textBody)) {
             $textBody = strip_tags(str_replace(['<br>', '<br/>', '<br />', '</p>'], "\n", $htmlBody));
+        }
+
+        // Si faltan parámetros esenciales o contraseña cuando auth está habilitado, intentar fallback mail()
+        if (empty($host) || ($auth && (empty($username) || empty($password)))) {
+            $this->lastError = "Credenciales o configuración SMTP incompleta.";
+            return $this->sendNativeMailFallback($toEmail, $toName, $subject, $htmlBody, $replyToEmail, $fromEmail, $fromName);
         }
 
         $socketHost = $host;
@@ -211,6 +214,14 @@ class SmtpMailer {
         string $fromEmail,
         string $fromName
     ): bool {
+        $fromEmail    = trim(str_replace(["\r", "\n", "\0"], '', $fromEmail));
+        $toEmail      = trim(str_replace(["\r", "\n", "\0"], '', $toEmail));
+        $replyToEmail = trim(str_replace(["\r", "\n", "\0"], '', $replyToEmail));
+
+        if (!filter_var($fromEmail, FILTER_VALIDATE_EMAIL)) {
+            $fromEmail = 'comercial@pmo-solutions.com';
+        }
+
         $encodedSubject = "=?UTF-8?B?" . base64_encode($subject) . "?=";
         $encodedFromName = "=?UTF-8?B?" . base64_encode($fromName) . "?=";
 
@@ -218,16 +229,33 @@ class SmtpMailer {
         $headers[] = "MIME-Version: 1.0";
         $headers[] = "Content-type: text/html; charset=UTF-8";
         $headers[] = "From: {$encodedFromName} <{$fromEmail}>";
-        if (!empty($replyToEmail)) {
+        if (!empty($replyToEmail) && filter_var($replyToEmail, FILTER_VALIDATE_EMAIL)) {
             $headers[] = "Reply-To: {$replyToEmail}";
         }
         $headers[] = "X-Mailer: PMO Solutions Mailer v1.0";
 
         $toHeader = !empty($toName) ? "=?UTF-8?B?" . base64_encode($toName) . "?= <{$toEmail}>" : $toEmail;
 
-        $sent = @mail($toHeader, $encodedSubject, $htmlBody, implode("\r\n", $headers));
-        if (!$sent && $this->lastError === null) {
-            $this->lastError = "No se pudo enviar el correo ni por SMTP ni mediante la función nativa mail().";
+        // Envelope sender válido (-f) para compatibilidad SPF/DMARC en GoDaddy/Exim, con validación estricta anti-inyección
+        $additionalParams = '';
+        if (
+            filter_var($fromEmail, FILTER_VALIDATE_EMAIL)
+            && preg_match('/^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$/', $fromEmail)
+        ) {
+            $envelopeArg = '-f' . $fromEmail;
+            $additionalParams = function_exists('escapeshellarg') ? escapeshellarg($envelopeArg) : $envelopeArg;
+        }
+
+        $sent = ($additionalParams !== '')
+            ? @mail($toHeader, $encodedSubject, $htmlBody, implode("\r\n", $headers), $additionalParams)
+            : @mail($toHeader, $encodedSubject, $htmlBody, implode("\r\n", $headers));
+
+        if (!$sent) {
+            if ($this->lastError === null || $this->lastError === '') {
+                $this->lastError = "No se pudo enviar el correo mediante la función nativa mail().";
+            } else {
+                $this->lastError .= " | Fallback mail() también falló.";
+            }
         }
         return (bool)$sent;
     }
