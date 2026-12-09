@@ -1121,6 +1121,304 @@ assertTrue(
     '64. Los 8 controles de clase cuentan con navegación funcional de mejora progresiva y atributos accesibles'
 );
 
+// =========================================================================
+// PRUEBAS DE RESILIENCIA DE NOTIFICACIONES NIUBIZ Y CSP (65 - 69)
+// =========================================================================
+
+// 65. Cumplimiento estricto de CSP en registro-pago.php y existencia de public_html/js/niubiz-register.js
+$regViewSource = (string)file_get_contents(PMO_PRIVATE_PATH . '/app/Views/pages/registro-pago.php');
+$regHasInlineScript = preg_match('/<script(?![^>]*src=)[^>]*>.*?<\/script>/is', $regViewSource) === 1;
+$regHasExternalScript = str_contains($regViewSource, "View::asset('/js/niubiz-register.js')");
+$regJsExists = is_file(PMO_PUBLIC_PATH . '/js/niubiz-register.js');
+assertTrue(
+    !$regHasInlineScript && $regHasExternalScript && $regJsExists,
+    '65. registro-pago.php cumple CSP (sin scripts inline) y carga public_html/js/niubiz-register.js'
+);
+
+// Helper para ejecutar PaymentController::submit() en subproceso aislado
+$runPaymentSubmitScenario = static function (string $scenario, string $tempOutboxDir) use ($privateAppDir, $publicHtmlDir): array {
+    $script = <<<'PHP'
+define('PMO_APP_ACCESS', true);
+define('PMO_PUBLIC_PATH', $argv[1]);
+define('PMO_PRIVATE_PATH', $argv[2]);
+require_once PMO_PRIVATE_PATH . '/app/Core/Autoloader.php';
+\App\Core\Autoloader::register();
+
+$scenario = $argv[3];
+$outboxDir = $argv[4];
+\App\Core\EmailOutbox::$outboxDirOverride = $outboxDir;
+
+if ($scenario === 'mail_ok') {
+    \App\Core\SmtpMailer::$mockHandler = static fn() => true;
+} elseif ($scenario === 'mail_fail_outbox_ok') {
+    \App\Core\SmtpMailer::$mockHandler = static fn() => false;
+} elseif ($scenario === 'both_fail') {
+    \App\Core\SmtpMailer::$mockHandler = static fn() => false;
+    \App\Core\EmailOutbox::$enqueueMock = static fn() => false;
+}
+
+$_SERVER['REQUEST_METHOD'] = 'POST';
+$_SERVER['HTTP_X_REQUESTED_WITH'] = 'XMLHttpRequest';
+$_SERVER['HTTP_ACCEPT'] = 'application/json';
+$_SERVER['HTTP_ORIGIN'] = 'https://pmo-solutions.com';
+$_SERVER['REMOTE_ADDR'] = '127.0.0.99';
+$_SERVER['CONTENT_TYPE'] = 'application/json';
+
+$token = \App\Core\Csrf::getToken();
+$GLOBALS['_MOCK_INPUT'] = json_encode([
+    'csrf_token'          => $token,
+    'curso'               => 'nec4',
+    'clase'               => 2,
+    'nombres'             => 'Ing. Prueba Resiliencia',
+    'email'               => 'prueba.resiliencia@example.com',
+    'telefono'            => '+51999111222',
+    'documento'           => '12345678',
+    'referencia_niubiz'   => 'OP-TEST-998877',
+    'politica_privacidad' => '1',
+]);
+
+register_shutdown_function(static function (): void {
+    echo "\n__HTTP_CODE__:" . http_response_code();
+});
+
+$ctrl = new \App\Controllers\PaymentController();
+$ctrl->submit();
+PHP;
+
+    $tmpScript = tempnam(sys_get_temp_dir(), 'pmo_pay_test_');
+    file_put_contents($tmpScript, "<?php\n" . $script);
+
+    $tmpErr = tempnam(sys_get_temp_dir(), 'pmo_pay_err_');
+    $cmd = escapeshellarg(PHP_BINARY) . ' '
+         . escapeshellarg($tmpScript) . ' '
+         . escapeshellarg($publicHtmlDir) . ' '
+         . escapeshellarg($privateAppDir) . ' '
+         . escapeshellarg($scenario) . ' '
+         . escapeshellarg($tempOutboxDir) . ' 2>' . escapeshellarg($tmpErr);
+
+    $rawOutput = (string)shell_exec($cmd);
+    $stderrOutput = is_file($tmpErr) ? (string)file_get_contents($tmpErr) : '';
+    @unlink($tmpScript);
+    @unlink($tmpErr);
+
+    $httpCode = 0;
+    if (preg_match('/__HTTP_CODE__:(\d+)/', $rawOutput, $m)) {
+        $httpCode = (int)$m[1];
+        $rawOutput = trim((string)preg_replace('/__HTTP_CODE__:\d+/', '', $rawOutput));
+    }
+
+    $json = json_decode($rawOutput, true);
+    return [
+        'http_code' => $httpCode,
+        'json'      => is_array($json) ? $json : null,
+        'raw'       => $rawOutput,
+        'stderr'    => $stderrOutput,
+    ];
+};
+
+$tempOutboxDir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'pmo_outbox_test_' . bin2hex(random_bytes(4));
+@mkdir($tempOutboxDir, 0750, true);
+
+// 66. Correo enviado correctamente -> HTTP 200, success=true, sin archivos en outbox
+$resMailOk = $runPaymentSubmitScenario('mail_ok', $tempOutboxDir);
+$outboxAfterOk = glob($tempOutboxDir . DIRECTORY_SEPARATOR . 'payment_*.json') ?: [];
+assertTrue(
+    $resMailOk['http_code'] === 200
+        && ($resMailOk['json']['success'] ?? false) === true
+        && str_contains((string)($resMailOk['json']['redirect'] ?? ''), '/pago-exitoso')
+        && empty($outboxAfterOk),
+    '66. Correo enviado correctamente retorna HTTP 200, success=true y no crea respaldo innecesario en outbox',
+    'HTTP=' . $resMailOk['http_code']
+);
+
+// 67. SMTP fallido con respaldo exitoso -> archivo creado en outbox, HTTP 200 con mensaje de pendiente
+$resBackupOk = $runPaymentSubmitScenario('mail_fail_outbox_ok', $tempOutboxDir);
+$outboxAfterFail = glob($tempOutboxDir . DIRECTORY_SEPARATOR . 'payment_*.json') ?: [];
+$backupValid = false;
+if (count($outboxAfterFail) === 1) {
+    $backupPayload = json_decode((string)file_get_contents($outboxAfterFail[0]), true);
+    $backupValid = is_array($backupPayload)
+        && ($backupPayload['type'] ?? '') === 'payment_niubiz'
+        && ($backupPayload['mail_data']['to_email'] ?? '') === 'service@pmo-solutions.com'
+        && ($backupPayload['status'] ?? '') === 'pending';
+}
+assertTrue(
+    $resBackupOk['http_code'] === 200
+        && ($resBackupOk['json']['success'] ?? false) === true
+        && str_contains((string)($resBackupOk['json']['message'] ?? ''), 'pendiente de procesamiento')
+        && $backupValid,
+    '67. Fallo SMTP con respaldo exitoso guarda notificación en outbox e informa registro pendiente de procesamiento',
+    'HTTP=' . $resBackupOk['http_code'] . ', outboxFiles=' . count($outboxAfterFail)
+);
+
+// Limpiar directorio temporal de pruebas
+foreach ($outboxAfterFail as $f) {
+    @unlink($f);
+}
+@rmdir($tempOutboxDir);
+
+// 68. Fallo tanto del correo como del respaldo -> HTTP 503 y ausencia de falso éxito (y logs sin PII)
+$resBothFail = $runPaymentSubmitScenario('both_fail', $tempOutboxDir);
+$stderrNoPii = !str_contains($resBothFail['stderr'], 'prueba.resiliencia@example.com')
+            && !str_contains($resBothFail['stderr'], '999111222')
+            && !str_contains($resBothFail['stderr'], '12345678')
+            && !str_contains($resBothFail['stderr'], 'OP-TEST-998877')
+            && !str_contains($resBothFail['stderr'], 'Ing. Prueba Resiliencia');
+assertTrue(
+    $resBothFail['http_code'] === 503
+        && ($resBothFail['json']['success'] ?? true) === false
+        && empty($resBothFail['json']['redirect'])
+        && !str_contains($resBothFail['raw'], 'Registro recibido con éxito')
+        && $stderrNoPii,
+    '68. Fallo de correo y respaldo retorna HTTP 503, success=false, evita falso éxito y no expone PII en logs',
+    'HTTP=' . $resBothFail['http_code'] . ', raw=' . substr($resBothFail['raw'], 0, 120)
+);
+
+// 69. SmtpMailer con configuración SMTP incompleta intenta fallback mail() y config soporta PMO_SMTP_AUTH
+$mailerSource = (string)file_get_contents(PMO_PRIVATE_PATH . '/app/Core/SmtpMailer.php');
+$configSource = (string)file_get_contents(PMO_PRIVATE_PATH . '/app/Config/config.php');
+$incompleteMailer = new \App\Core\SmtpMailer([
+    'host'       => '',
+    'port'       => 587,
+    'encryption' => 'tls',
+    'auth'       => true,
+    'username'   => '',
+    'password'   => '',
+    'from_email' => 'comercial@pmo-solutions.com',
+], ['site_url' => 'https://pmo-solutions.com']);
+$incompleteResult = @$incompleteMailer->send('service@pmo-solutions.com', 'PMO', 'Test', '<p>Test</p>');
+$incompleteErr = (string)$incompleteMailer->getLastError();
+assertTrue(
+    $incompleteResult === false
+        && str_contains($incompleteErr, 'Fallback mail()')
+        && str_contains($mailerSource, "escapeshellarg")
+        && str_contains($configSource, "PMO_SMTP_AUTH"),
+    '69. SmtpMailer intenta fallback mail() con envelope sender seguro ante config incompleta y soporta PMO_SMTP_AUTH',
+    'lastError=' . $incompleteErr
+);
+
+// 70. Prueba parametrizada sobre los 7 cursos habilitados para Niubiz: aceptación y notificación exacta
+$all7Slugs = array_keys(\App\Controllers\PaymentController::ALLOWED_COURSES);
+$all7OutboxDir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'pmo_all7_test_' . bin2hex(random_bytes(4));
+@mkdir($all7OutboxDir, 0750, true);
+$all7Failures = [];
+
+foreach ($all7Slugs as $idx => $cSlug) {
+    $claseNum = ($idx % 8) + 1;
+    $refCode = 'OP-7C-' . ($idx + 1) . '-9988';
+    $expectedTitle = (string)($courses[$cSlug]['title'] ?? \App\Controllers\PaymentController::ALLOWED_COURSES[$cSlug]);
+    $expectedPrices = \App\Controllers\PaymentController::CLASS_PRICES[$claseNum];
+
+    $script7 = <<<'PHP'
+define('PMO_APP_ACCESS', true);
+define('PMO_PUBLIC_PATH', $argv[1]);
+define('PMO_PRIVATE_PATH', $argv[2]);
+require_once PMO_PRIVATE_PATH . '/app/Core/Autoloader.php';
+\App\Core\Autoloader::register();
+
+$cSlug = $argv[3];
+$claseNum = (int)$argv[4];
+$refCode = $argv[5];
+$captureFile = $argv[6];
+
+\App\Core\SmtpMailer::$mockHandler = static function (
+    string $toEmail,
+    string $toName,
+    string $subject,
+    string $htmlBody,
+    string $textBody,
+    string $replyToEmail,
+    string $replyToName
+) use ($captureFile): bool {
+    file_put_contents($captureFile, json_encode([
+        'to'      => $toEmail,
+        'subject' => $subject,
+        'html'    => $htmlBody,
+        'text'    => $textBody,
+        'replyTo' => $replyToEmail,
+    ]));
+    return true;
+};
+
+$_SERVER['REQUEST_METHOD'] = 'POST';
+$_SERVER['HTTP_X_REQUESTED_WITH'] = 'XMLHttpRequest';
+$_SERVER['HTTP_ACCEPT'] = 'application/json';
+$_SERVER['HTTP_ORIGIN'] = 'https://pmo-solutions.com';
+$_SERVER['REMOTE_ADDR'] = '127.0.0.99';
+$_SERVER['CONTENT_TYPE'] = 'application/json';
+
+$token = \App\Core\Csrf::getToken();
+$GLOBALS['_MOCK_INPUT'] = json_encode([
+    'csrf_token'          => $token,
+    'curso'               => $cSlug,
+    'clase'               => $claseNum,
+    'nombres'             => 'Alumno Parametrizado',
+    'email'               => 'alumno.param@example.com',
+    'telefono'            => '+51987654321',
+    'documento'           => '87654321',
+    'referencia_niubiz'   => $refCode,
+    'politica_privacidad' => '1',
+]);
+
+$ctrl = new \App\Controllers\PaymentController();
+$ctrl->submit();
+PHP;
+
+    $tmpS7 = tempnam(sys_get_temp_dir(), 'pmo_7c_');
+    $capFile = $all7OutboxDir . DIRECTORY_SEPARATOR . "cap_{$cSlug}.json";
+    file_put_contents($tmpS7, "<?php\n" . $script7);
+    $cmd7 = escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($tmpS7) . ' '
+          . escapeshellarg($publicHtmlDir) . ' ' . escapeshellarg($privateAppDir) . ' '
+          . escapeshellarg($cSlug) . ' ' . escapeshellarg((string)$claseNum) . ' '
+          . escapeshellarg($refCode) . ' ' . escapeshellarg($capFile) . ' 2>&1';
+    $out7 = json_decode((string)shell_exec($cmd7), true);
+    @unlink($tmpS7);
+
+    $cap = is_file($capFile) ? json_decode((string)file_get_contents($capFile), true) : null;
+    @unlink($capFile);
+
+    $expectedAmount = "S/ {$expectedPrices['pen']} — US$ {$expectedPrices['usd']}";
+    $ok7 = is_array($out7) && ($out7['success'] ?? false) === true
+        && is_array($cap)
+        && ($cap['to'] ?? '') === 'service@pmo-solutions.com'
+        && str_contains((string)($cap['subject'] ?? ''), $expectedTitle)
+        && str_contains((string)($cap['subject'] ?? ''), "Clase {$claseNum}")
+        && str_contains((string)($cap['text'] ?? ''), $expectedAmount)
+        && str_contains((string)($cap['text'] ?? ''), $refCode)
+        && str_contains((string)($cap['html'] ?? ''), $refCode);
+
+    if (!$ok7) {
+        $all7Failures[] = $cSlug;
+    }
+}
+@rmdir($all7OutboxDir);
+
+assertTrue(
+    count($all7Slugs) === 7 && empty($all7Failures),
+    '70. Los 7 cursos Niubiz son aceptados y generan notificación con nombre, clase, monto y referencia correctos',
+    'Fallos: ' . implode(', ', $all7Failures)
+);
+
+// 71. Flujo POST tradicional sin JavaScript con respaldo en outbox muestra "pendiente de procesamiento" en /pago-exitoso
+$_GET['curso'] = 'nec4';
+$_GET['clase'] = '3';
+$_GET['estado'] = 'pendiente';
+$_SERVER['REQUEST_URI'] = '/pago-exitoso?curso=nec4&clase=3&estado=pendiente';
+ob_start();
+$paymentCtrl->success();
+$pendingSuccessHtml = (string)ob_get_clean();
+unset($_GET['estado']);
+
+$hasPendingInSuccessView = str_contains($pendingSuccessHtml, 'pendiente de procesamiento');
+$hasPendingRedirectInController = str_contains(
+    (string)file_get_contents(PMO_PRIVATE_PATH . '/app/Controllers/PaymentController.php'),
+    "&estado=pendiente"
+);
+assertTrue(
+    $hasPendingInSuccessView && $hasPendingRedirectInController,
+    '71. Flujo POST sin JavaScript redirige con estado=pendiente y /pago-exitoso muestra mensaje de pendiente de procesamiento'
+);
+
 echo "\n========================================================\n";
 echo "RESUMEN DE PRUEBAS: {$passed} PASS | {$failed} FAIL\n";
 echo "========================================================\n";

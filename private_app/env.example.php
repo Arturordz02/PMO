@@ -19,6 +19,7 @@ return [
     'PMO_SMTP_USER'       => '',
     'PMO_SMTP_PASSWORD'   => '',
     'PMO_SMTP_ENCRYPTION' => 'tls',
+    'PMO_SMTP_AUTH'       => 'true',
     'PMO_SMTP_FROM'       => '',
 
     // Consulta de Documentos Peruanos (Opcional / Plan Gratis sin tarjeta)
